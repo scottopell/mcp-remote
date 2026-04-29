@@ -289,7 +289,10 @@ describe('NodeOAuthClientProvider - OAuth Scope Handling', () => {
       expect(clientMetadata.scope).toBe('openid email')
     })
 
-    it('should treat empty scope string as no scope and use default', () => {
+    it('should treat explicit empty scope string as opt-out and omit scope', () => {
+      // Servers that advertise scopes_supported: [] (e.g. Datadog MCP) reject
+      // any scope value with invalid_scope. An explicit empty string lets
+      // callers opt out of sending a scope at all.
       provider = new NodeOAuthClientProvider({
         ...defaultOptions,
         staticOAuthClientMetadata: {
@@ -298,8 +301,36 @@ describe('NodeOAuthClientProvider - OAuth Scope Handling', () => {
       })
 
       const clientMetadata = provider.clientMetadata
-      // Empty scope should fallback to default
-      expect(clientMetadata.scope).toBe('openid email profile')
+      expect(clientMetadata.scope).toBeUndefined()
+    })
+
+    it('should omit scope when authorization server advertises scopes_supported: []', () => {
+      provider = new NodeOAuthClientProvider({
+        ...defaultOptions,
+        authorizationServerMetadata: {
+          issuer: 'https://example.com',
+          authorization_endpoint: 'https://example.com/authorize',
+          token_endpoint: 'https://example.com/token',
+          response_types_supported: ['code'],
+          scopes_supported: [],
+        },
+      })
+
+      const clientMetadata = provider.clientMetadata
+      expect(clientMetadata.scope).toBeUndefined()
+    })
+
+    it('should omit scope when protected resource metadata advertises scopes_supported: []', () => {
+      provider = new NodeOAuthClientProvider({
+        ...defaultOptions,
+        protectedResourceMetadata: {
+          resource: 'https://example.com',
+          scopes_supported: [],
+        } as any,
+      })
+
+      const clientMetadata = provider.clientMetadata
+      expect(clientMetadata.scope).toBeUndefined()
     })
   })
 })

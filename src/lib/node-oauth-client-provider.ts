@@ -62,7 +62,10 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
 
   get clientMetadata() {
     const effectiveScope = this.getEffectiveScope()
-    return {
+    // Strip scope from staticOAuthClientMetadata so it doesn't leak through the
+    // spread; we add it back below only when the effective scope is non-empty.
+    const { scope: _staticScope, ...staticRest } = (this.staticOAuthClientMetadata ?? {}) as { scope?: string } & Record<string, unknown>
+    const base = {
       redirect_uris: [this.redirectUrl],
       token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'],
@@ -71,9 +74,11 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
       client_uri: this.clientUri,
       software_id: this.softwareId,
       software_version: this.softwareVersion,
-      ...this.staticOAuthClientMetadata,
-      scope: effectiveScope,
+      ...staticRest,
     }
+    // Only include `scope` when non-empty; servers that advertise
+    // scopes_supported: [] reject any scope value.
+    return effectiveScope.length > 0 ? { ...base, scope: effectiveScope } : base
   }
 
   state(): string {
@@ -107,8 +112,10 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
   }
 
   private getEffectiveScope(): string {
-    // Priority 1: User-provided scope from staticOAuthClientMetadata (highest priority)
-    if (this.staticOAuthClientMetadata?.scope && this.staticOAuthClientMetadata.scope.trim().length > 0) {
+    // Priority 1: User-provided scope from staticOAuthClientMetadata (highest priority).
+    // Allow an explicit empty string as an opt-out — required for OAuth servers
+    // that advertise scopes_supported: [] (e.g. Datadog MCP).
+    if (this.staticOAuthClientMetadata && typeof this.staticOAuthClientMetadata.scope === 'string') {
       debugLog('Using scope from staticOAuthClientMetadata', { scope: this.staticOAuthClientMetadata.scope })
       return this.staticOAuthClientMetadata.scope
     }
@@ -119,8 +126,9 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
       return this.wwwAuthenticateScope
     }
 
-    // Priority 3: Scopes from Protected Resource Metadata (RFC 9728)
-    if (this.protectedResourceMetadata?.scopes_supported?.length) {
+    // Priority 3: Scopes from Protected Resource Metadata (RFC 9728).
+    // An explicitly empty array means "no scopes supported" — return empty string.
+    if (this.protectedResourceMetadata?.scopes_supported !== undefined) {
       const scope = this.protectedResourceMetadata.scopes_supported.join(' ')
       debugLog('Using scopes from Protected Resource Metadata', {
         scopes_supported: this.protectedResourceMetadata.scopes_supported,
@@ -135,8 +143,9 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
       return this._clientInfo.scope
     }
 
-    // Priority 5: Use authorization server's supported scopes if available
-    if (this.authorizationServerMetadata?.scopes_supported?.length) {
+    // Priority 5: Use authorization server's supported scopes if available.
+    // An explicitly empty array means "no scopes supported" — return empty string.
+    if (this.authorizationServerMetadata?.scopes_supported !== undefined) {
       const scope = this.authorizationServerMetadata.scopes_supported.join(' ')
       debugLog('Using scopes from Authorization Server Metadata', {
         scopes_supported: this.authorizationServerMetadata.scopes_supported,
@@ -263,8 +272,12 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
     }
 
     const effectiveScope = this.getEffectiveScope()
-    authorizationUrl.searchParams.set('scope', effectiveScope)
-    debugLog('Added scope parameter to authorization URL', { scopes: effectiveScope })
+    if (effectiveScope.length > 0) {
+      authorizationUrl.searchParams.set('scope', effectiveScope)
+      debugLog('Added scope parameter to authorization URL', { scopes: effectiveScope })
+    } else {
+      debugLog('Omitting scope parameter from authorization URL (effective scope is empty)')
+    }
 
     log(`\nPlease authorize this client by visiting:\n${authorizationUrl.toString()}\n`)
 
