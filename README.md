@@ -309,6 +309,46 @@ For more information about testing these servers, see also:
 
 Know of more resources you'd like to share? Please add them to this Readme and send a PR!
 
+## Known Compatibility Issues
+
+### Servers that advertise `scopes_supported: []` (e.g. Datadog MCP)
+
+**Symptom:** OAuth completes the browser redirect but the callback URL contains `error=invalid_scope`. The connection never establishes.
+
+**Root cause:** Some OAuth servers — including the [Datadog MCP server](https://docs.datadoghq.com/integrations/model_context_protocol/) — advertise `scopes_supported: []` in their authorization server metadata, meaning they accept **no scope parameter at all**. The released `mcp-remote@0.1.38` always includes a `scope` parameter in the authorization request (defaulting to `"openid email profile"`), which causes these servers to reject the flow with `invalid_scope`.
+
+This is tracked in upstream issues [#216](https://github.com/geelen/mcp-remote/issues/216), [#240](https://github.com/geelen/mcp-remote/pull/240), and [#254](https://github.com/geelen/mcp-remote/pull/254); as of April 2026 neither PR has been merged.
+
+**This fork's fix** (`fix/empty-scope-omit`): `getEffectiveScope()` now treats an explicitly-empty `scopes_supported` array as a signal to omit the `scope` parameter entirely, at both the authorization URL and the client metadata levels. Two code paths are affected:
+
+1. **`scopes_supported: []` in Protected Resource Metadata (RFC 9728)** — previously skipped because `.length` was falsy; now returns `""` so scope is omitted.
+2. **`scopes_supported: []` in Authorization Server Metadata** — same fix.
+
+In addition, passing `--static-oauth-client-metadata '{"scope": ""}'` is now respected as an explicit opt-out rather than being silently ignored (the previous trim-length check discarded empty strings).
+
+**Workaround for released `mcp-remote`:** There is none. The `--static-oauth-client-metadata` scope override does not work because released versions discard empty strings before they can suppress the default. You must use a patched build.
+
+**Using this fork:**
+
+```json
+{
+  "mcpServers": {
+    "datadog-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "github:scottopell/mcp-remote#fix/empty-scope-omit",
+        "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp"
+      ]
+    }
+  }
+}
+```
+
+The `prepare` script on this branch builds `dist/` on install, so `npx github:...` works without a pre-published npm package.
+
+---
+
 ## Troubleshooting
 
 ### Clear your `~/.mcp-auth` directory
